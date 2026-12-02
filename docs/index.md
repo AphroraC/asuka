@@ -1,15 +1,15 @@
 # Home
 
-**asuka** 是一个稳健、精简、高效、可扩展的 LiDAR-Inertial(-Visual) SLAM 框架（ROS1；算法库纯 CMake，适配层 catkin）。
+**asuka** 是一个稳健、精简、高效、可扩展的 LiDAR-Inertial(-Visual) SLAM 框架（ROS1；算法库按 catkin 包或独立 CMake 库双模式编译，适配层 catkin）。
 它将多种 LiDAR-Inertial(-Visual) 里程计算法统一到同一套插件接口之下，通过全局回调插槽把前端状态
-分享给运行时加载的扩展模块（后端位姿图优化、高频 IMU 预测、可视化等）。
+分享给运行时加载的扩展模块（高频 IMU 预测、可视化等）。
 
-仓库为双包结构：**`asuka`**（ROS-free 算法库：核心框架、双前端插件、配置）与
-**`asuka_ros`**（ROS 适配层：传感器接入、rviz_viewer、三个入口节点）。
+仓库为双包结构：**`asuka`**（ROS-free 算法库：核心框架、三前端插件、配置）与
+**`asuka_ros`**（ROS 适配层：传感器接入、rviz_viewer、imu_prediction、三个入口节点）。
 
 ## 特性
 
-- ***算法即插件*** —— FAST-LIO2、FAST-LIVO2
+- ***算法即插件*** —— FAST-LIO2、FAST-LIVO2、Point-LIO
   三种前端里程计各自编译为独立动态库，运行时经 `dlopen` 加载，修改 `config.json` 即可切换算法。
 - ***视觉输入就绪*** —— `insert_image` 视觉输入接口与
   `on_insert_image` 回调槽；fastlivo 前端在该模式下支持 LiDAR-Visual-Inertial 紧耦合（LIVO），
@@ -36,7 +36,7 @@ AsyncOdometryEstimation                            <- 异步执行器（前端 w
         |                                              imu/frame/image 三路有界队列）
         v
 asuka::OdometryEstimation   <== dlopen ==   libasuka_odometry_*.so
-        |  Callbacks::on_new_frame(KeyFrame)           (fastlio / fastlivo)
+        |  Callbacks::on_new_frame(KeyFrame)           (fastlio / fastlivo / pointlio)
         v
 +------------------------------------------------+
 | ExtensionModule（运行时 dlopen，随 asuka_ros 包）|
@@ -50,16 +50,17 @@ asuka::OdometryEstimation   <== dlopen ==   libasuka_odometry_*.so
 1. 三种 ROS 入口节点（`asuka_ros` 包）持有一个 `AsukaROS` 实例；
 2. `AsukaROS` 构造时读取 `config.json`，经 `OdometryEstimation::load_configured()` 按
    `config_odometry` 指定的动态库加载前端里程计插件，封装为 `AsyncOdometryEstimation`，
-   再经 `ExtensionModule::load_configured_modules()` 加载扩展；
-3. IMU 消息在 ROS 层转换为 `asuka::ImuData::ConstPtr`，应用 `acc_scale` / `imu_time_offset`
-   后进入异步队列；
+   校验前端 `ros_constraints()` 与 config_ros 输入调理一致（违反即构造失败），再经
+   `ExtensionModule::load_configured_modules()` 加载扩展；
+3. IMU 消息在 ROS 层转换为 `asuka::ImuData::ConstPtr`，应用 `acc_scale` / `acc_threshold`
+   丢帧与 `imu_time_offset` 后进入异步队列；
 4. 点云按 `lidar_type`（`livox` / `livox_custom` / `robosense`）反序列化为 `LivoxPoint` /
    `LivoxCustomPoint` / `RobosensePoint`，经各前端专属的 `asuka::CloudPreprocess` 生成
    `PointCloudT` 后入队；图像消息转换为 `asuka::ImageData`
    进入第三条队列；
 5. 前端 worker 按传感器时间归并逐条取出数据，先发射 `on_insert_imu` / `on_insert_frame` /
    `on_insert_image` 再喂给里程计；里程计结果以 `KeyFrame` 通过 `Callbacks::on_new_frame`
-   分享，扩展模块据此进行可视化、IMU 插帧与后端优化。
+   分享，扩展模块据此进行可视化与 IMU 插帧等处理。
 
 ## 文档
 

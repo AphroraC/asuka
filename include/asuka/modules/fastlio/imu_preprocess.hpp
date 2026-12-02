@@ -15,7 +15,6 @@
 #include <asuka/modules/fastlio/pose6d.hpp>
 #include <asuka/modules/fastlio/esekfom/esekfom.hpp>
 
-#include <asuka/core/imu_preprocess.hpp>
 #include <asuka/core/types.hpp>
 #include <asuka/core/callbacks.hpp>
 #include <asuka/utility/logging.hpp>
@@ -31,23 +30,19 @@ struct ImuMeasureGroup {
   std::vector<ImuData::ConstPtr> imu;
 };
 
-class ImuPreprocess : public asuka::ImuPreprocess {
+class ImuPreprocess {
 public:
   ImuPreprocess();
-  ~ImuPreprocess() override = default;
+  ~ImuPreprocess() = default;
 
   void reset();
 
-  void initialize(double lidar_start_time) override;
+  void initialize(double lidar_start_time);
 
   void process(
     const ImuMeasureGroup& meas,
     esekfom::esekf<ikfom::state_ikfom, 12, ikfom::input_ikfom>& kf_state,
     PointCloudT::Ptr& pcl_out);
-
-  bool is_initialized() const override { return !imu_need_init; }
-  Eigen::Vector3d get_mean_acceleration() const override { return mean_acc; }
-  Eigen::Vector3d get_mean_gyroscope() const override { return mean_gyro; }
 
 private:
   void imu_init(const ImuMeasureGroup& meas, esekfom::esekf<ikfom::state_ikfom, 12, ikfom::input_ikfom>& kf_state);

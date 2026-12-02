@@ -97,6 +97,9 @@ PointCloudT::Ptr CloudPreprocess::preprocess(double stamp, const pcl::PointCloud
 
     if (!given_offset_time) {
       const int layer = pt.ring;
+      // A 16/32-line lidar reports rings beyond this 4-line model's table; the
+      // yaw fallback below indexes ring-sized vectors, so drop those points.
+      if (layer >= num_scans) continue;
       const double yaw_angle = std::atan2(added.y, added.x) * 57.2957;
 
       if (is_first[layer]) {

@@ -39,15 +39,15 @@ Nodelet 使用独立的 `ros::CallbackQueue` 与单线程 `AsyncSpinner`，适�
 | 话题 | 类型 | 内容 |
 |---|---|---|
 | `/asuka/odometry` | `nav_msgs/Odometry` | 前端里程计（每次 EKF 更新 / 每关键帧） |
-| `/asuka/odometry_imu` | `nav_msgs/Odometry` | IMU 插帧高频里程计（需加载 `imu_prediction`） |
+| `/asuka/odometry_imu` | `nav_msgs/Odometry` | IMU 插帧高频里程计（需加载 `imu_prediction` 且 `publish_odometry_imu: true`） |
 | `/asuka/points` | `sensor_msgs/PointCloud2` | 当前帧去畸变点云（IMU 系） |
 | `/asuka/world` | `sensor_msgs/PointCloud2` | 世界系点云 |
 
 图像订阅由 `config_ros.json` 的 `image_topic` 控制（非空时订阅），
 供 fastlivo LIVO 模式等视觉前端消费。
 
-TF（`world -> imu`）默认由 `imu_prediction` 的高频流发布；未加载 `imu_prediction` 时由
-`rviz_viewer` 逐关键帧发布（见 [FAQ](faq.md)）。
+TF（`world -> imu`）由 `rviz_viewer` 发布：`publish_odometry_imu` 关闭（默认配置）时
+逐关键帧发布，开启后随 `/asuka/odometry_imu` 高频流发布（见 [FAQ](faq.md)）。
 
 ## 地图保存
 
@@ -56,6 +56,6 @@ odometry json 的 `mapping.enable_map_saving`；各前端均为全量累积语�
 见 [里程计插件](odometry.md)）：
 
 - 路径无扩展名 → 写入 `<path>/mapping_<时间戳>.pcd`；
-- 路径带 `.pcd` 扩展名 → 按指定文件名写入；
+- 路径带扩展名且不是已存在的目录 → 按指定文件名写入；
 - 保存格式：二进制 PCD，字段为
   `x y z intensity rgb`（fastlivo LIVO 模式带真实颜色，其余前端 rgb=0）。

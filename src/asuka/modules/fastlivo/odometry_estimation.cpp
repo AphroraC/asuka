@@ -1,5 +1,7 @@
 #include <asuka/modules/fastlivo/odometry_estimation.hpp>
 
+#include <atomic>
+
 #include <vikit/equidistant_camera.h>
 #include <vikit/pinhole_camera.h>
 
@@ -7,6 +9,21 @@
 
 namespace asuka {
 namespace fastlivo {
+
+namespace {
+
+// The bounded plugin-level buffers drop their oldest item on overflow, exactly
+// like the executor's input queues; mirror the executor's throttled warning so
+// saturation is observable (1/100).
+void warn_buffer_overflow(const std::shared_ptr<spdlog::logger>& logger, const char* queue) {
+  static std::atomic<int> dropped{0};
+  const int count = ++dropped;
+  if (count % 100 == 1) {
+    logger->warn("{} input buffer overflow, dropping oldest items ({} dropped so far)", queue, count);
+  }
+}
+
+}  // namespace
 
 OdometryEstimation::OdometryEstimation() {
   logger = create_module_logger("odometry");
@@ -233,6 +250,7 @@ void OdometryEstimation::insert_imu(const ImuData::ConstPtr& imu) {
     return;
   }
   last_timestamp_imu = timestamp;
+  if (imu_buffer.full()) warn_buffer_overflow(logger, "imu");
   imu_buffer.push_back(imu);
 }
 
@@ -252,6 +270,7 @@ void OdometryEstimation::insert_frame(double stamp, const PointCloudT::ConstPtr&
   // Executor hands over a ConstPtr; the sync state machine mutates the
   // buffered scan through the pcl_proc_cur alias, so own a mutable copy.
   PointCloudT::Ptr mutable_cloud(new PointCloudT(*cloud));
+  if (lidar_buffer.full()) warn_buffer_overflow(logger, "lidar");
   lidar_buffer.push_back(mutable_cloud);
   lidar_time_buffer.push_back(stamp);
   last_timestamp_lidar = stamp;
@@ -275,6 +294,7 @@ void OdometryEstimation::insert_image(const ImageData::ConstPtr& image) {
     return;
   }
   std::lock_guard<std::mutex> lock(buffer_mutex);
+  if (img_buffer.full()) warn_buffer_overflow(logger, "image");
   img_buffer.push_back(image);
   img_time_buffer.push_back(msg_header_time);
   last_timestamp_img = msg_header_time;

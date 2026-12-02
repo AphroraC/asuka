@@ -162,15 +162,10 @@ void ImuPreprocess::undistort_pcl(
 
     angvel_avr = 0.5 * (head->angular_vel + tail->angular_vel);
 
-    if (head->angular_vel.maxCoeff() > 25.0) {
-      angvel_avr = tail->angular_vel;
-      logger->warn("bad imu");
-    }
-    if (tail->angular_vel.maxCoeff() > 25.0) {
-      angvel_avr = head->angular_vel;
-      logger->warn("bad imu");
-    }
-    if (head->angular_vel.maxCoeff() > 25.0 || tail->angular_vel.maxCoeff() > 25.0) {
+    // Saturation guard on the angular speed: drop the interval entirely.
+    // cwiseAbs() so negative spikes are caught too (maxCoeff() sees them as
+    // small values).
+    if (head->angular_vel.cwiseAbs().maxCoeff() > 25.0 || tail->angular_vel.cwiseAbs().maxCoeff() > 25.0) {
       logger->warn("bad imu, skipping");
       continue;
     }

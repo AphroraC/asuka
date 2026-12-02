@@ -41,7 +41,10 @@ namespace asuka {
  *     is the algorithm's program order -- imu_prediction's forward
  *     integrator relies on IMU samples and their anchor keyframe arriving in
  *     this order. KeyFrame::id counts frontend keyframes; pose-only frames
- *     (id == -1, no cloud) never appear on this slot.
+ *     (id == -1, no cloud) never appear on this slot. One documented
+ *     exception: fastlivo in LIVO mode emits frames with a valid id and a
+ *     null cloud at LIO updates (the colored cloud only comes with the VIO
+ *     update); consumers must null-check cloud_imu.
  *     Every frame carries a usable imu_bias: the frontend's current bias
  *     estimate (components it does not estimate online stay zero).
  *     KeyFrame::stamp is pinned to the START time of the sensor data that

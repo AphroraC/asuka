@@ -4,8 +4,8 @@
 
 | 包 | 内容 |
 |---|---|
-| `asuka` | `asuka_core`（配置/日志/回调槽/执行器/插件加载）、双前端插件、`config/`、`thirdparty/`。无 ROS 依赖；纯 CMake 独立构建，导出 `asuka::` CMake 包 |
-| `asuka_ros` | `AsukaROS` 适配层、`rviz_viewer` 扩展、三个入口 app、launch、nodelet_plugins.xml。全仓唯一链接 catkin 的包 |
+| `asuka` | `asuka_core`（配置/日志/回调槽/执行器/插件加载）、三前端插件（fastlio/fastlivo/pointlio）、`config/`、`thirdparty/`。算法核心无 ROS 依赖；catkin 构建体系下作为 catkin 包编译，否则独立 CMake 构建并导出 `asuka::` CMake 包 |
+| `asuka_ros` | `AsukaROS` 适配层、`rviz_viewer` 扩展、三个入口 app、launch、nodelet_plugins.xml。catkin 包 |
 
 ## 分层与线程模型
 
@@ -31,7 +31,8 @@
 `CallbackSlot<Func>`（`utility/callback_slot.hpp`）为多播插槽：
 
 - **copy-on-write 快照**：add/remove 在互斥锁下复制列表并原子发布新快照；发射端只做
-  原子读，无锁、无分配、无 std::function 拷贝；
+  原子快照读，无分配、无 std::function 拷贝（libstdc++ 的 shared_ptr 原子操作走锁池
+  短临界区，非字面无锁）；
 - 稳定整数 id，remove 留空洞不回收 id；
 - 逐观察者 `try/catch`，异常经进程级 handler（`set_callback_exception_handler`，
   asuka_core 安装 spdlog 记录版）上报，不打断后续观察者与发射线程；
@@ -51,11 +52,11 @@ imu_prediction 在自己的线程上发射。**三输入槽 + `on_new_frame`
 
 构造（`AsukaROS`）：进程级单实例守卫（第二实例直接 throw）-> ROS 参数解析 `config_path`（三级回退）-> `GlobalConfig` 单例 ->
 `OdometryEstimation::load_configured()`（config/extension 加载基础设施均在 asuka 库）->
-借出 `cloud_preprocess` -> 创建异步执行器 -> 读 ROS 配置 ->
+借出 `cloud_preprocess` -> 创建异步执行器 -> 读 ROS 配置并校验前端 `ros_constraints()`（违反即 throw）->
 `ExtensionModule::load_configured_modules()`。
 
-析构：`async->stop()`（join worker，此后无槽发射源）-> 逐扩展 `stop()` ->
-逐扩展 `at_exit(map_saving_path)`（逐扩展 try/catch 隔离，单个失败不阻断其余）->
+析构：`async->stop()`（join worker，此后无槽发射源）-> 逐扩展 `stop()`（try/catch 隔离）->
+逐扩展 `at_exit(map_saving_path)`（同样逐扩展 try/catch，单个失败不阻断其余）->
 成员析构（扩展析构中退订、里程计析构中清缓冲）。
 
 ## 插件加载与 ABI

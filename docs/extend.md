@@ -10,13 +10,13 @@
 
 ```cpp
 struct KeyFrame {
-  long id;                                  // 前端关键帧序号（预测/优化帧为 -1）
+  long id;                                  // 前端关键帧序号（预测帧为 -1）
   double stamp;                             // 产生该关键帧的传感器扫描起始时刻（契约见 callbacks.hpp）
   FrameId frame_id;                         // FrameId::IMU
   Eigen::Isometry3d T_world_imu;            // 位姿
   Eigen::Vector3d v_world_imu;              // 世界系速度
   Eigen::Matrix<double, 6, 1> imu_bias;     // [gyro_bias, acc_bias]
-  PointCloudT::ConstPtr cloud_imu;          // 去畸变点云（IMU 系，逐帧新分配；发射后不可变）
+  PointCloudT::ConstPtr cloud_imu;          // 去畸变点云（IMU 系，逐帧新分配；发射后不可变；fastlivo LIVO 模式 LIO 更新帧可空须判空）
 };
 ```
 
@@ -46,7 +46,8 @@ struct KeyFrame {
 程序序；最后一个是纯位姿帧（`id = -1`、无点云、无 bias），用于轨迹输出。
 `on_new_frame` 上的帧 `id >= 0`。
 
-`CallbackSlot` 采用 copy-on-write 快照：发射路径无锁无分配，`add()` 返回的整数 id 用于
+`CallbackSlot` 采用 copy-on-write 快照：发射路径原子快照读、无分配（libstdc++ 的 shared_ptr
+原子操作走锁池短临界区，非字面无锁），`add()` 返回的整数 id 用于
 `remove()`；观察者异常被逐个捕获并记录，不会中断发射线程。**回调在发射者线程同步执行**
 （通常是前端 worker），重活请入队到自己的线程——内置扩展均遵循"回调只入队"约定。
 

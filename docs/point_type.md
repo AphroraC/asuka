@@ -22,7 +22,8 @@ static_assert(sizeof(PointXYZITRGB) == 32);
 
 - 48 B 中 16 B 的 normal 字段全项目从未使用，去除后内存与带宽节省 33%；
 - `PCL_ADD_POINT4D` 的对齐垫维持 16 字节对齐（Eigen/SIMD 友好）——这是 PCL 点类型的
-  标准做法，5 个 float（20 B）按 16 B 对齐圆整为 32 B；
+  标准做法，6 个用户 float（24 B：xyz / intensity / rgb / curvature）加 xyz 对齐垫 4 B
+  共 28 B，按 16 B 对齐圆整为 32 B；
 - 构造函数清零全部字段（含对齐垫），保证 `DefaultPointRepresentation` 整结构拷贝类
   算法（如 ICP）的确定性；
 - CMake 全局定义 `PCL_NO_PRECOMPILE`，使 PCL 模板算法支持该自定义类型。
@@ -55,9 +56,9 @@ rgb 仅由 fastlivo 在视觉更新时填真实颜色，LIO 前端恒 0。rviz �
 
 ## 与 ROS 消息的边界
 
-`sensor_msgs::PointCloud2` 在 `AsukaROS` 中按 `lidar_type` 反序列化为
-`LivoxPoint` / `RobosensePoint` / `LivoxCustomPoint`（均含纳秒级时间信息），经预处理转为
-`PointCloudT`；输出侧 rviz_viewer 转为 `DisplayPoint`、存图转为 `PointXYZIRGB`，
+`sensor_msgs::PointCloud2` 在 `AsukaROS` 中按 `lidar_type` 反序列化为 `LivoxPoint` /
+`RobosensePoint`；`livox_custom` 经 `livox_ros_driver::CustomMsg` 专用话题入口反序列化为
+`LivoxCustomPoint`（不走 PointCloud2 入口），经预处理转为 `PointCloudT`；输出侧 rviz_viewer 转为 `DisplayPoint`、存图转为 `PointXYZIRGB`，
 32 B 内部布局不出进程。时间单位契约：
 `RobosensePoint::timestamp` 为**纳秒**（已对录制的 robosense bag 实证；上游 FAST-LIO
 按秒解释，录制端需转换），`LivoxCustomPoint::offset_time` 为驱动给出的纳秒偏移。

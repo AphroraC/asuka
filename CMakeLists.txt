@@ -13,11 +13,25 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type." FORCE)
-
-find_package(OpenCV REQUIRED COMPONENTS core)
+option(BUILD_WITH_CATKIN "Build asuka as a catkin package." ON)
 
 option(BUILD_ODOMETRY_FASTLIO "Build the asuka_odometry_fastlio odometry plugin." ON)
 option(BUILD_ODOMETRY_FASTLIVO "Build the asuka_odometry_fastlivo odometry plugin." ON)
+
+option(BUILD_ODOMETRY_POINTLIO "Build the asuka_odometry_pointlio odometry plugin." ON)
+
+if(BUILD_WITH_CATKIN)
+  message(STATUS "asuka: building as a catkin package")
+  find_package(catkin REQUIRED)
+  catkin_package(
+    INCLUDE_DIRS include thirdparty
+    LIBRARIES asuka_core
+  )
+else()
+  message(STATUS "asuka: building as a standalone CMake library")
+endif()
+
+find_package(OpenCV REQUIRED COMPONENTS core)
 
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mcx16" ASUKA_HAS_MCX16)
@@ -35,10 +49,12 @@ if(OpenMP_CXX_FOUND)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${OpenMP_EXE_LINKER_FLAGS}")
 endif()
 
-set(CMAKE_INSTALL_LIBDIR "lib" CACHE STRING "Library install directory")
-include(GNUInstallDirs)
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-  set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}" CACHE PATH "Install prefix." FORCE)
+if(NOT BUILD_WITH_CATKIN)
+  set(CMAKE_INSTALL_LIBDIR "lib" CACHE STRING "Library install directory")
+  include(GNUInstallDirs)
+  if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}" CACHE PATH "Install prefix." FORCE)
+  endif()
 endif()
 
 set(asuka_LIBRARIES "")
@@ -129,39 +145,71 @@ if(BUILD_ODOMETRY_FASTLIVO)
   list(APPEND asuka_LIBRARIES asuka_fastlivo_basic asuka_odometry_fastlivo)
 endif()
 
+
+if(BUILD_ODOMETRY_POINTLIO)
+  add_library(asuka_odometry_pointlio SHARED
+    src/asuka/modules/pointlio/odometry_estimation.cpp
+    src/asuka/modules/pointlio/estimator.cpp
+    src/asuka/modules/pointlio/imu_preprocess.cpp
+    src/asuka/modules/pointlio/cloud_preprocess.cpp
+    src/asuka/modules/pointlio/create.cpp
+  )
+  target_include_directories(asuka_odometry_pointlio PRIVATE
+    include/asuka/modules/pointlio
+  )
+  target_link_libraries(asuka_odometry_pointlio PUBLIC asuka_core)
+  list(APPEND asuka_LIBRARIES asuka_odometry_pointlio)
+endif()
+
 set(asuka_INSTALL_TARGETS ${asuka_LIBRARIES} asuka_ikd_tree)
 
 #############
 ## Install ##
 #############
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(DIRECTORY thirdparty/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(DIRECTORY thirdparty/livox_ros_driver DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(DIRECTORY config DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/asuka)
-install(TARGETS ${asuka_INSTALL_TARGETS}
-  EXPORT asuka-targets
-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
-install(EXPORT asuka-targets
-  FILE asuka-targets.cmake
-  NAMESPACE asuka::
-  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
-)
-include(CMakePackageConfigHelpers)
-configure_package_config_file(
-  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/asuka-config.cmake.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/asuka-config.cmake"
-  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
-)
-write_basic_package_version_file(
-  "${CMAKE_CURRENT_BINARY_DIR}/asuka-config-version.cmake"
-  VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMajorVersion
-)
-install(FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/asuka-config.cmake"
-  "${CMAKE_CURRENT_BINARY_DIR}/asuka-config-version.cmake"
-  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
-)
+if(BUILD_WITH_CATKIN)
+  install(TARGETS ${asuka_INSTALL_TARGETS}
+    ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+    LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+    RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+  )
+  install(DIRECTORY include/ DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION})
+  install(
+    DIRECTORY thirdparty/nlohmann thirdparty/livox_ros_driver thirdparty/sophus thirdparty/vikit/include/vikit
+    DESTINATION ${CATKIN_GLOBAL_INCLUDE_DESTINATION}
+  )
+  install(DIRECTORY config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+else()
+  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY thirdparty/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY thirdparty/livox_ros_driver DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY thirdparty/sophus DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY thirdparty/vikit/include/vikit DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY config DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/asuka)
+  install(TARGETS ${asuka_INSTALL_TARGETS}
+    EXPORT asuka-targets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  )
+  install(EXPORT asuka-targets
+    FILE asuka-targets.cmake
+    NAMESPACE asuka::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
+  )
+  include(CMakePackageConfigHelpers)
+  configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/asuka-config.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/asuka-config.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
+  )
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/asuka-config-version.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+  )
+  install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/asuka-config.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/asuka-config-version.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/asuka
+  )
+endif()

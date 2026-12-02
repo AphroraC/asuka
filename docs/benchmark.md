@@ -33,12 +33,21 @@
 - **LIVO 前端 × 无图 bag 的误配症状**：slam_mode=LIVO 而 bag 无图像时，同步器永久等图、
   内部雷达缓冲积压触发回放背压，表现为 ~0.2x 慢速空转（CPU 近零）——见 [FAQ](faq.md)。
 
+## pointlio 对拍记录（2026-11-27）
+
+Point-LIO 前端与上游（零修改副本、隔离工作区、充分排空）的逐位对拍：三素材存图
+（float32 x/y/z/intensity）与位置流（float64）全部逐位一致——liantiao 3,783,992 点/1162 帧、
+hku 1,789,893 点/908 帧、garden 838,131 点/918 帧；分支开关矩阵（use_imu_as_input/
+extrinsic_est_en/space_down_sample/prop_at_freq_of_imu/con_frame/imu_en/check_satu）逐格
+复跑。四元数存在 ≤2e-12 rad 的编译上下文噪声（详见 [里程计插件](odometry.md)）。
+方法与陷阱（上游死路径、launch 覆盖、acc_scale=1.0 约束）见 odometry 页 pointlio 节。
+
 ## 复现
 
 配置准备用 `config_path` 覆盖法：拷贝 `config/` 到临时目录，改 `config.json` 的
 `config_odometry` 路由、`config_ros.json` 的 `lidar_type` / `image_topic` /
 `map_saving_path`（存图开关在各前端 odometry json 的 `mapping.enable_map_saving`；
-LIVO 前端 × 无图 bag 还需把 `slam_mode` 改 `ONLY_LIO`），`rosparam set /asuka_rosbag/config_path <dir>` 后全速回放。墙钟与 CPU
+LIVO 前端 × 无图 bag 的 `slam_mode` 库存默认即 `ONLY_LIO`，开箱可跑；跑带图 LIVO 才需显式改 `LIVO`），`rosparam set /asuka_rosbag/config_path <dir>` 后全速回放。墙钟与 CPU
 用 bash `time` 记录，吞吐从日志 `playback speed` 行与 bag 时长换算。
 
 ## 2026-10 增补：精度-资源横评
@@ -75,7 +84,9 @@ hku.bag（91.0 s，2026-10-25，LIVO 前端，fastlivo 为参考；参考轨迹�
 | fastlio（参考） | 35.8 s | 3.25x | 42.1 s | 1.18 核 | 217 MiB | — | — | — | 0.568 m |
 | fastlivo（ONLY_LIO） | 67.8 s | 1.72x | 72.6 s | 1.07 核 | 659 MiB | 323.67 cm | 227.62 cm | 668.2 cm | 0.561 m |
 
+（pointlio 于 2026-11-27 迁入，暂未纳入本横评；其 liantiao 逐位基线 3,783,992 点见 [里程计插件](odometry.md)。）
+
 - 三组回放全部 EXIT=0。
 - fastlivo ONLY_LIO 在该 bag 上中途漂移显著（最大 6.7 m），终点随 bag 闭环收敛回 0.561 m，
-  为该 bag 弱档；峰值 RSS 亦最高（ikd-tree 与全量特征缓冲，量级与 09-30 mapping.bag
-  ONLY_LIO 的 726 MiB 相符）。
+  为该 bag 弱档；峰值 RSS 亦最高（ikd-tree 与全量特征缓冲，量级与 2026-10 增补 hku.bag LIVO 的
+  726 MiB 相符）。

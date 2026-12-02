@@ -25,7 +25,6 @@
 
 #include <asuka/core/callbacks.hpp>
 #include <asuka/core/cloud_preprocess.hpp>
-#include <asuka/core/imu_preprocess.hpp>
 #include <asuka/core/odometry_estimation.hpp>
 #include <asuka/core/types.hpp>
 #include <asuka/modules/fastlio/cloud_preprocess.hpp>
@@ -68,6 +67,10 @@ public:
 
   bool process_once() override;
   int workload() const override;
+
+  // Internal renormalization (acc * G / mean_acc.norm()) makes the frontend
+  // unit-agnostic: no constraints on the ROS-layer scaling.
+  RosInputConstraints ros_constraints() const override { return {}; }
 
   std::shared_ptr<asuka::CloudPreprocess> cloud_preprocess() override { return cloud_preprocess_impl; }
 
@@ -171,7 +174,9 @@ private:
   PointCloudT::Ptr cloud_world{new PointCloudT()};
 
   std::vector<PointVectorT> nearest_points;
-  std::vector<bool> point_selected_surf;
+  // char, not bool: the ENABLE_OMP observation loop writes distinct indices
+  // in parallel, and vector<bool> bit-packs them into shared words.
+  std::vector<char> point_selected_surf;
   std::vector<float> res_last;
 
   int feats_down_size{0};

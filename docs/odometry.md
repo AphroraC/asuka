@@ -39,10 +39,54 @@ extern "C" asuka::OdometryEstimation* create_odometry_estimation();
 |---|---|---|
 | `libasuka_odometry_fastlio.so` | FAST-LIO2 | ikd-tree + IKFoM 迭代误差状态 EKF |
 | `libasuka_odometry_fastlivo.so` | FAST-LIVO2 | 稀疏体素八叉树 LIO + 光度 VIO |
-| livox CustomMsg 输入 | — | `lidar_type: "livox_custom"`：`asuka::LivoxCustomPoint`（驱动逐点 offset_time ns）+ `CloudPreprocess` 第三重载；**两前端均已实现** CustomMsg 处理（fastlivo 为上游 avia_handler 直移植，fastlio 为消息格式适配——抽稀/去重等仍在各自算法内进行） |
+| `libasuka_odometry_pointlio.so` | Point-LIO | ivox 局部地图 + 逐点状态更新 ESKF（见下节） |
+| livox CustomMsg 输入 | — | `lidar_type: "livox_custom"`：`asuka::LivoxCustomPoint`（驱动逐点 offset_time ns）+ `CloudPreprocess` 第三重载；**三前端均已实现** CustomMsg 处理（fastlivo 为上游 avia_handler 直移植，fastlio 为消息格式适配——抽稀/去重等仍在各自算法内进行） |
 
 每个算法自带 `ImuPreprocess` / `CloudPreprocess` 派生类（IMU 初始化与去畸变方式不同，
 点云预处理逻辑取自各自上游），由算法构造函数创建、经 `cloud_preprocess()` 交给框架。
+
+## pointlio（Point-LIO 前端）
+
+`asuka::pointlio::OdometryEstimation` 是 hku-mars Point-LIO（分支 `point-lio-with-grid-map`，
+4b86a46）算法核的 ROS-free 移植：逐点序贯状态更新（24 维 IMU-as-input / 30 维 IMU-as-observation
+两套活状态，`odometry.use_imu_as_input` 切换）+ ivox 局部地图（显式 LRU）+ IMU 饱和检查。
+上游 500Hz 轮询主循环由事件驱动 `process_once()` 等价替代（同步门 `last_timestamp_imu >=
+lidar_end_time` 保证消费顺序一致）。
+
+- **构建**：`BUILD_ODOMETRY_POINTLIO`（默认 ON）；vendored IKFoM（esekfom+mtk，含 SEn）与
+  ivox 为模块私有副本，仅三类改动：include 路径、`ivox3d_node.hpp` 死模板内裸 `cout` 加
+  `std::` 限定、不被任何文件包含的 `wrapped_cv_mat.hpp` 未随迁。
+- **配置**：`config/modules/config_pointlio.json` = 上游 `config/avia.yaml` ∪
+  `launch/mapping_avia.launch` 的 `<param>` 块（launch 覆盖了四个代码默认值：
+  init_map_size 10、point_filter_num 1、filter_size_map 0.4、ivox_nearby_type 6）。
+  上游 `mapping/vel_cov` 键在 avia.yaml 缺省，代码默认 20 已写入 json。
+- **输入格式**（三选一，由 `ros.lidar_type` 分派）：`livox_custom`（avia handler 逐字移植）、
+  `livox`（avia 算法作用于 PointCloud2 时间字段，`offset_time := (int64)timestamp −
+  (int64)首点timestamp` 后走同一 uint32/1e6f 算式，与 CustomMsg 路径位值一致）、
+  `robosense`（上游 hesai handler 移植）。velodyne/ouster 不迁（asuka 无对应原始点类型）。
+- **降采样上界守卫**：`feats_down_size > max_downsample_points(100000)` 时打 error 日志并跳过该扫描（`odometry_estimation.cpp` L396-L402）——正常配置不可达，属病态输入护栏。
+- **上游怪癖原样保留**（等价性要求）：`sync_packages` 对 `meas.imu` 用 `shrink_to_fit()`
+  而非 `clear()`（初始化样本跨帧累积、每帧重复计入均值）；`con_frame` 累 10 帧后第 11 帧
+  丢弃；`lidar_end_time` 由降采样前原始点决定；旋转初始化扫描消费的是上一帧的陈旧点云。
+- **不迁**（上游死代码）：`process_cut_frame_*`（`cut_frame_init` 从未赋值）、LOAM 特征提取
+  管线（`give_feature` 等无调用者）、`flg_reset` 分支、matplotlib/Python、逐点高频里程计发布
+  （需要五槽契约扩展，见 D5 记录）。
+- **acc_scale 约束**：上游按 `acc_avr * G_m_s2 / acc_norm` 归一加速度，ROS 层 `acc_scale`
+  缩放浮点上不可逆——本前端的运行配置必须 `ros.acc_scale = 1.0`、`ros.acc_threshold = 0`、
+  两个时间偏移为 0；IMU 单位由 `mapping.acc_norm` 表达（g 单位=1.0，m/s²=9.81）。
+  g 单位 IMU 下与 imu_prediction 扩展不兼容（后者按 m/s² 解释 `on_insert_imu`）。
+
+### 参数对齐与验证状态
+
+- 逐位对拍基线（上游以零修改副本在隔离工作区运行；充分排空后上游自身与回放速度无关）：
+  - liantiao.bag（`livox` 路径）：存图 3,783,992 点 x/y/z/intensity 逐位一致；
+    1162 帧位置 float64 逐位一致；四元数 ≤2e-12 rad（移植重构的编译上下文浮点噪声，
+    见 faq）。
+  - hku.bag（`livox_custom` 路径）：存图 1,789,893 点逐位一致；908 帧位置逐位一致。
+  - garden.bag（`livox_custom` 路径）：存图 838,131 点逐位一致；918 帧位置逐位一致。
+  - 分支矩阵（hku 上 `use_imu_as_input` / `extrinsic_est_en` / `space_down_sample` /
+    `prop_at_freq_of_imu` / `con_frame` / `imu_en` / `check_satu` 各一格）见
+    benchmark 页记录。
 
 ## fastlivo（FAST-LIVO2 前端）
 
@@ -56,9 +100,8 @@ asuka 的事件驱动 `process_once()` 等价替代。
   `BUILD_ODOMETRY_FASTLIVO` 构建；`PointT` 为 `PointXYZITRGB`，LIO 帧 rgb 保持 0，
   VIO 更新后按上游投影取色逻辑给保存地图上色。
 - **vendor**：`thirdparty/vikit`（相机模型最小集）。Sophus 使用既有共享的
-  `thirdparty/sophus`（模板版）——`common_lib.hpp` 内
-  `using SE3 = Sophus::SE3d` 让移植代码签名保持逐字，`rotation_matrix()` 更名为
-  `rotationMatrix()`；vendored vikut 头的 `sophus/se3.h` include 已切到 se3.hpp，
+  `thirdparty/sophus`（模板版）——移植代码显式书写 `Sophus::SE3d` 签名（无别名），
+  模板版的 `rotationMatrix()` 对应上游非模板版的 `rotation_matrix()`；vendored vikut 头的 `sophus/se3.h` include 已切到 se3.hpp，
   裸 `Matrix` 已加 Eigen 限定（模板 Sophus 的 `Sophus::Matrix` 别名会与
   `using namespace Eigen` 二义）。
 - **配置**：`config/modules/config_fastlivo.json` 块结构与上游 yaml 对齐；
@@ -78,7 +121,9 @@ asuka 的事件驱动 `process_once()` 等价替代。
 - **队列**：输入队列一律 `boost::circular_buffer`（容量在 `odometry` 块）；
   `workload()` 仅统计 lidar 队列深度（IMU/图像不参与 rosbag 背压阈值）。
 - **on_new_frame 节奏**：每次 EKF 更新发射一次——handleLIO 收敛后一帧 + handleVIO 一帧；
-  同一扫描的 LIO 帧与其后 VIO 帧 `cloud_imu` 共享同一份 immutable 去畸变点云（逐扫描新分配）。
+  LIVO 模式下 LIO 更新不携带点云（`cloud_imu` 为空），其后的 VIO 帧携带按
+  `current_cloud_imu` 新分配的彩色副本；ONLY_LIO 模式下 LIO 帧携带逐扫描新分配的
+  去畸变点云。
 - **save_map**：上游 `pcl_wait_save` 语义逐帧追加（无去重）；ONLY_LIO 累积世界点，
   LIVO 在 VIO 更新时累积投影取色的世界点（`dense_map_en` 控制稠密/降采样输入）；
   仍受 `mapping.enable_map_saving` 门控。
@@ -93,7 +138,7 @@ asuka 的事件驱动 `process_once()` 等价替代。
   imu_int_frame 30、gyr/acc_cov 0.3/0.5、lio 体素参数 max_layer 2 / dept_err 0.02 /
   beam_err 0.05 / min_eigen_value 0.0025、patch_pyrimid_level 4、inv_expo_cov 0.1、
   blind_rgb_points 0、dense_map_en true）；`config_fastlivo.json` camera 块 = camera_pinhole.yaml
-  （1280x1024、scale 0.5、plumb_bob d0..d3，T_imu_camera 由上游 Rcl/Pcl+extrinsic 推导），
+  （1280x1024、scale 0.5、plumb_bob d0..d3——第 5 个系数被代码忽略，T_imu_camera 由上游 Rcl/Pcl+extrinsic 推导），
   `sensor` 块外参同化为 [0.04165,0.02326,-0.0284]（注意：mapping.bag 是另一台 Avia，
   其原外参 [-0.011,-0.02329,0.04412] 见 git/历史记录）。
 - **ONLY_LIO**：mapping.bag 6.1x / 9,471,361 点；robosense bag 506,896 点；

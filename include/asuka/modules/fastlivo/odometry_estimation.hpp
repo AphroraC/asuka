@@ -91,6 +91,10 @@ public:
   void insert_image(const ImageData::ConstPtr& image) override;
 
   int workload() const override;
+
+  // Internal renormalization makes the frontend unit-agnostic: no constraints
+  // on the ROS-layer scaling.
+  RosInputConstraints ros_constraints() const override { return {}; }
   void stop() override;
   PointCloudT::Ptr save_map() override;
   bool process_once() override;

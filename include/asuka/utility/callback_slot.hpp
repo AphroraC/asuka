@@ -132,9 +132,12 @@ private:
  *        high-frequency emission.
  *
  * Holds a copy-on-write immutable snapshot of the callback list. Emissions
- * only read the currently published snapshot via an atomic load: no mutex, no
- * allocation, no std::function copies on the call path — each callback is
- * dereferenced in place. Mutations (add/remove) serialize on an internal
+ * only read the currently published snapshot through the shared_ptr atomic
+ * load: no user-level mutex, no allocation, no std::function copies on the
+ * call path — each callback is dereferenced in place. (libstdc++ implements
+ * the shared_ptr atomics over a short-lived process-wide lock-pool critical
+ * section around the snapshot load itself; the observer callbacks run
+ * outside it.) Mutations (add/remove) serialize on an internal
  * mutex, copy the snapshot, apply the change and republish it; concurrent
  * emitters keep the old snapshot alive for the duration of their call.
  *
@@ -156,24 +159,22 @@ private:
  *       The exception-handler hook above has the same caveat: set it from the
  *       main DSO if plugins should adopt the same logging sink.
  *
- * @note libstdc++'s shared_ptr atomic free functions only take the lock-free
- *       path when cmpxchg16b is enabled (-mcx16); all TUs compiling this
- *       header must use the same compile strategy, otherwise lock-free
- *       readers and lock-pool writers would share one shared_ptr object in
- *       the same process (undefined behavior).
+ * @note The shared_ptr atomic free functions above are compiled per-TU. On
+ *       this toolchain (libstdc++ with GCC 9 through 13, measured
+ *       2026-11-26) they always take the lock-pool path, with or without
+ *       -mcx16 -- the "lock-free readers vs lock-pool writers" mixed-strategy
+ *       hazard does not exist here. asuka still pins -mcx16 on asuka_core
+ *       (PUBLIC) and asuka_ros (directory level) as cheap forward-looking
+ *       insurance, which keeps every TU on the same strategy by construction.
  */
 template <typename Func>
 class CallbackSlot {
   using CallbackList = std::vector<std::function<Func>>;
 
   std::shared_ptr<const CallbackList> snapshot;
-  // Maintenance counter for operator bool() only: call() is driven purely by
-  // the published snapshot, so a count observed around a concurrent add() has
-  // no effect on emission.
-  std::atomic<std::size_t> subscriber_count{0};
   // Cache-line isolation: add/remove write mutex while emissions hot-read
-  // snapshot/subscriber_count; keeping the mutex on its own cache line
-  // avoids false sharing between the mutation and emission paths.
+  // snapshot; keeping the mutex on its own cache line avoids false sharing
+  // between the mutation and emission paths.
   alignas(64) mutable std::mutex mutex;
 
   void publish(std::shared_ptr<CallbackList> fresh) {
@@ -206,7 +207,6 @@ public:
     const int id = static_cast<int>(fresh->size());
     fresh->emplace_back(std::move(cb));
     publish(std::move(fresh));
-    subscriber_count.fetch_add(1, std::memory_order_release);
     return id;
   }
 
@@ -226,7 +226,6 @@ public:
     auto fresh = std::make_shared<CallbackList>(*current);
     (*fresh)[idx] = nullptr;
     publish(std::move(fresh));
-    subscriber_count.fetch_sub(1, std::memory_order_release);
   }
 
   /**
@@ -250,9 +249,6 @@ public:
       "CallbackSlot::call forwards arguments to every observer: pass "
       "lvalue references or trivially-copyable values; a non-trivial "
       "rvalue argument would be moved-from after the first observer");
-    // No subscriber-count fast path here: a count read racing with add()'s
-    // publish-then-increment order could skip a just-registered callback. The
-    // snapshot load below is already lock-free, so the fast path saved nothing.
     std::shared_ptr<const CallbackList> snap = std::atomic_load(&snapshot);
     if (!snap) {
       return;
@@ -276,11 +272,6 @@ public:
   void operator()(Args&&... args) const {
     call(std::forward<Args>(args)...);
   }
-
-  /**
-   * @brief True if at least one non-null callback is registered.
-   */
-  explicit operator bool() const { return subscriber_count.load(std::memory_order_acquire) != 0; }
 
   /**
    * @brief Register a callback and wrap its id in an RAII subscription.

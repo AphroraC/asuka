@@ -1,5 +1,4 @@
 
-#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 
@@ -37,22 +36,9 @@ Config::Config(const std::string& config_filename) {
 
 Config::~Config() {}
 
-bool Config::has_param(const std::string& module_name, const std::string& param_name) const {
-  const auto& json = std::any_cast<const nlohmann::json&>(config);
-  auto module = json.find(module_name);
-  if (module == json.end()) return false;
-  return module->find(param_name) != module->end();
-}
-
 bool Config::has(const std::string& module_name) const {
   const auto& json = std::any_cast<const nlohmann::json&>(config);
   return json.find(module_name) != json.end();
-}
-
-void Config::save(const std::string& path) const {
-  const auto& json = std::any_cast<const nlohmann::json&>(config);
-  std::ofstream ofs(path);
-  ofs << std::setw(2) << json << std::endl;
 }
 
 ASUKA_DEFINE_CONFIG_IO(bool)
@@ -99,12 +85,6 @@ std::string GlobalConfig::get_config_path(const std::string& config_name) {
   const std::string directory = global->param<std::string>("global", "config_path", ".");
   const std::string filename = global->param<std::string>("global", config_name, config_name + ".json");
   return directory + "/" + filename;
-}
-
-void GlobalConfig::dump(const std::string& path) {
-  spdlog::debug("dumping config to {}", path);
-  std::filesystem::create_directories(path);
-  this->save(path + "/config.json");
 }
 
 }  // namespace asuka

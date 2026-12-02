@@ -1,7 +1,7 @@
 # Bundled extensions
 
 所有内置扩展的参数位于 `config/config_extensions.json`，与前端算法解耦——
-**任何扩展对三种前端算法均可用**。`rviz_viewer` 与 `imu_prediction` 的动态库均随
+**任何扩展对三种现役前端算法均可用**。`rviz_viewer` 与 `imu_prediction` 的动态库均随
 `asuka_ros` 包发布。
 
 ## rviz_viewer（`libasuka_rviz_viewer.so`）
@@ -14,16 +14,17 @@
 | `publish_odometry` | true | `/asuka/odometry` |
 | `publish_odometry_imu` | true | `/asuka/odometry_imu`（高频预测流） |
 | `publish_cloud_imu` / `publish_cloud_world` | true | `/asuka/points` / `/asuka/world` |
-| `publish_tf` | true | TF 归属：若高频流开启则让位给 `imu_prediction`，否则逐关键帧发布 |
+| `publish_tf` | true | 低频（逐关键帧）TF 开关：仅当 `publish_odometry_imu=false` 时生效；高频流开启时 TF 随 `/asuka/odometry_imu` 事件发布，不受本开关限制 |
 
 **切片语义**：`/asuka/points`、`/asuka/world` 是逐关键帧切片（当前扫描的 IMU 系/
-世界系副本）；现役双前端均发射完整去畸变扫描，rviz 默认替换语义（Decay Time=0）下
+世界系副本）；现役三前端均发射完整去畸变扫描，rviz 默认替换语义（Decay Time=0）下
 显示连续。点云发布仅保留 `/asuka/points` 与 `/asuka/world`。
 
 ## imu_prediction（`libasuka_imu_prediction.so`）
 
 以最新关键帧为锚点（位姿、速度、偏置），对 IMU 样本做
-前向传播，产出 IMU 频率的高频里程计（`on_odometry_imu`），并拥有高频 TF。
+前向传播，产出 IMU 频率的高频里程计（`on_odometry_imu`）；高频 TF 由订阅该流的
+`rviz_viewer` 在其处理线程发布（未加载 `rviz_viewer` 时无人发布）。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|

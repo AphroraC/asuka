@@ -7,6 +7,21 @@
 namespace asuka {
 namespace fastlio {
 
+namespace {
+
+// The bounded plugin-level buffers drop their oldest item on overflow, exactly
+// like the executor's input queues; mirror the executor's throttled warning so
+// saturation is observable (1/100).
+void warn_buffer_overflow(const std::shared_ptr<spdlog::logger>& logger, const char* queue) {
+  static std::atomic<int> dropped{0};
+  const int count = ++dropped;
+  if (count % 100 == 1) {
+    logger->warn("{} input buffer overflow, dropping oldest items ({} dropped so far)", queue, count);
+  }
+}
+
+}  // namespace
+
 OdometryEstimation::OdometryEstimation() {
   logger = create_module_logger("odometry");
   imu_preprocess = std::make_shared<ImuPreprocess>();
@@ -66,11 +81,13 @@ PointCloudT::Ptr OdometryEstimation::save_map() {
 void OdometryEstimation::insert_imu(const ImuData::ConstPtr& imu) {
   std::lock_guard<std::mutex> lock(buffer_mutex);
   last_timestamp_imu = imu->stamp;
+  if (imu_buffer.full()) warn_buffer_overflow(logger, "imu");
   imu_buffer.push_back(imu);
 }
 
 void OdometryEstimation::insert_frame(double stamp, const PointCloudT::ConstPtr& cloud) {
   std::lock_guard<std::mutex> lock(buffer_mutex);
+  if (lidar_buffer.full()) warn_buffer_overflow(logger, "lidar");
   lidar_buffer.push_back(cloud);
   time_buffer.push_back(stamp);
 }

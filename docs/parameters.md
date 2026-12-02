@@ -20,10 +20,12 @@ asuka 的参数系统由一个总入口 `config/config.json` 路由到各组件�
 ```
 
 `global` 的各键值是相对 `config/` 目录的文件名。**切换前端算法只需修改
-`config_odometry` 指向的文件**（`modules/config_{fastlio,fastlivo}.json`）。
+`config_odometry` 指向的文件**（`modules/config_{fastlio,fastlivo,pointlio}.json`）。
 
-总路由 `config.json` 所在目录可用 ROS 参数 `config_path` 覆盖（约定该目录下存在
-`config.json`）；未设置或为空时回退到 `asuka` 包内 `config/` 目录。
+总路由 `config.json` 所在目录可用 ROS 参数 `config_path`（或私有 `~config_path`）覆盖
+（约定该目录下存在 `config.json`）；未设置或为空时按构建风味回退：catkin 构建经
+`ros::package::getPath("asuka")` 取包内 `config/`，standalone 构建取编译期宏
+`ASUKA_DEFAULT_CONFIG_DIR`（安装前缀下的 `config/`）。
 
 ## config_ros.json —— ROS 层
 
@@ -32,14 +34,14 @@ asuka 的参数系统由一个总入口 `config/config.json` 路由到各组件�
 | `lidar_type` | `livox`（PointCloud2 + livox 字段）、`livox_custom`（livox CustomMsg）或 `robosense`；决定点云反序列化路径 |
 | `imu_topic` / `lidar_topic` | 订阅话题 |
 | `image_topic` | 图像订阅话题（空 = 不订阅） |
-| `acc_scale` | IMU 加速度计刻度（ROS 层缩放后进前端） |
+| `acc_scale` | IMU 加速度计刻度（ROS 层缩放后进前端）。**pointlio 必须为 1.0**：其上游以 `acc_avr * G_m_s2 / acc_norm` 自行归一，ROS 层缩放浮点上不可逆（见 [里程计插件](odometry.md)） |
 | `acc_threshold` | 逐轴加速度丢帧阈值（m/s²，acc_scale 缩放后的物理值）：任一轴 \|acc\| 超过即丢弃该帧 IMU（节流告警）；0 = 禁用 |
 | `imu_time_offset` | 加到 IMU 时间戳上的偏移（秒） |
 | `time_offset_lidar_to_imu` | 加到点云时间戳上的偏移（秒） |
 | `map_saving_path` | 退出时保存地图的路径 |
 
 !!! warning "lidar_type × 数据实际格式"
-    `lidar_type` 决定 ROS 层的反序列化路径，必须与数据实际格式一致——两前端均已实现
+    `lidar_type` 决定 ROS 层的反序列化路径，必须与数据实际格式一致——三前端均已实现
     `livox` / `livox_custom` / `robosense` 三种格式的预处理重载，无需按前端挑选。
     格式不符（如把 CustomMsg 话题配成 `robosense`）或点字段缺失时，帧会被预处理
     拒绝并打出节流告警（`lidar frames dropped ...`）。
@@ -76,6 +78,12 @@ TUM 七元），仅 LIVO 模式消费。
 }
 ```
 
+pointlio 的配置（`config_pointlio.json`）= 上游 `avia.yaml` ∪ 官方 launch `<param>`
+块（launch 覆盖了四个代码默认：init_map_size 10、point_filter_num 1、filter_size_map 0.4、
+ivox_nearby_type 6），另含 `odometry.con_frame`（上游 `common/con_frame`）与
+`preprocess.timestamp_unit`（仅 robosense 路径消费）。上游 avia.yaml 缺省的
+`mapping/vel_cov`（代码默认 20）已写入 json。
+
 - `so_name`：要 `dlopen` 的里程计插件名；
 - 其余键按模块分组，各算法文件内容不同（如 fastlivo 有 `lio` / `camera` 组），
   以文件内注释为准——多数键带原版基准标注；
@@ -93,7 +101,7 @@ TUM 七元），仅 LIVO 模式消费。
 
 `config.json` 的 `logging` 段：`console_output` / `console_level` / `file_output` /
 `logging_dir` / `logging_level` / `rotate_logs` / `max_file_size_kb` / `max_files`。
-每个模块（`ros` / `odometry` / `preprocess` / `rviz` / `imu` / `loam` …）经
+每个模块（`ros` / `odometry` / `preprocess` / `rviz` / `imu` …）经
 `create_module_logger()` 获得独立 logger，同时写控制台与滚动文件。
 
 ## 代码中的读取方式
@@ -105,5 +113,5 @@ so_name        = odometry_config.param_cast<std::string>("odometry", "so_name");
 ```
 
 `Config` 支持 `param`（带默认值）/ `param_cast`（缺失即 `abort`）/
-`param_nested`（嵌套键）/ `override_param`；`ConfigTraits` 内置
+`param_nested`（嵌套键）/ `override_param` / `has`（模块存在性）；`ConfigTraits` 内置
 `Eigen::Vector3d` / `Matrix3d` / `Quaterniond` / `Isometry3d` 及 vector 类型的转换。
